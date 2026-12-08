@@ -7,6 +7,7 @@ use App\Integrations\YandexMetrika\MetrikaBrandFilter;
 use App\Integrations\YandexMetrika\MetrikaReportingClient;
 use App\Models\Site;
 use App\Support\DiagnosticCheck;
+use App\Support\SchedulerHeartbeat;
 use Carbon\Carbon;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Redis;
@@ -46,7 +47,7 @@ class IntegrationDiagnosticsService
             $this->group('queue', 'Очередь и фон', [
                 $this->checkQueueConnection(),
                 $this->checkFailedJobs(),
-                $this->checkSchedulerHint(),
+                $this->checkScheduler(),
             ]),
         ];
 
@@ -508,20 +509,39 @@ class IntegrationDiagnosticsService
         );
     }
 
-    private function checkSchedulerHint(): DiagnosticCheck
+    private function checkScheduler(): DiagnosticCheck
     {
-        $hints = ['Cron: * * * * * php artisan schedule:run'];
+        try {
+            $lastRun = SchedulerHeartbeat::lastRun();
+        } catch (\Exception $exception) {
+            report($exception);
 
-        if ((bool) config('crm.inbound_imap.enabled')) {
-            $hints[] = 'mail:fetch-inbound каждые 5 мин при INBOUND_IMAP_ENABLED=true';
+            return new DiagnosticCheck(
+                'scheduler',
+                'Scheduler',
+                DiagnosticCheck::STATUS_ERROR,
+                'Не удалось прочитать время последнего запуска из кеша.',
+            );
         }
+
+        if ($lastRun === null) {
+            return new DiagnosticCheck(
+                'scheduler',
+                'Scheduler',
+                DiagnosticCheck::STATUS_SKIPPED,
+                'Ожидаем первую отметку планировщика.',
+                'Команда php artisan schedule:run должна выполняться каждую минуту.',
+            );
+        }
+
+        $stale = $lastRun->lt(now()->subMinutes(3));
 
         return new DiagnosticCheck(
             'scheduler',
             'Scheduler',
-            DiagnosticCheck::STATUS_WARNING,
-            'Проверьте вручную, что cron запущен',
-            implode('; ', $hints),
+            $stale ? DiagnosticCheck::STATUS_WARNING : DiagnosticCheck::STATUS_OK,
+            'Последний запуск — '.$lastRun->format('d.m.Y H:i:s T'),
+            $stale ? 'Более трёх минут без запуска. Проверьте задачу Laravel scheduler в Coolify.' : null,
         );
     }
 

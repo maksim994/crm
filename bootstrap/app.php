@@ -1,5 +1,6 @@
 <?php
 
+use App\Support\SchedulerHeartbeat;
 use Illuminate\Console\Scheduling\Schedule;
 use Illuminate\Foundation\Application;
 use Illuminate\Foundation\Configuration\Exceptions;
@@ -61,6 +62,11 @@ return Application::configure(basePath: dirname(__DIR__))
         ]);
     })
     ->withSchedule(function (Schedule $schedule) {
+        $schedule->call([SchedulerHeartbeat::class, 'record'])
+            ->name('scheduler-heartbeat')
+            ->everyMinute()
+            ->evenInMaintenanceMode();
+
         $schedule->command('leads:prune')->dailyAt('03:00');
 
         if (config('crm.inbound_imap.enabled')) {
